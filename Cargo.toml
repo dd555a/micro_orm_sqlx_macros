@@ -1,0 +1,16 @@
+[package]
+name = "micro_orm_sqlx_macros"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[lib]
+proc-macro=true
+
+[dependencies]
+anyhow.workspace = true
+convert_case = "0.11.0"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+syn = "3.0.4"
