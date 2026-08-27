@@ -4,6 +4,8 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 version.workspace = true
+authors = ["DB <dd555@protonmail.com>"]
+description = "macros for micro_orm_sqlx_macros"
 
 [lib]
 proc-macro=true
