@@ -294,6 +294,11 @@ fn generate_queries(
         };
         counter += 1;
     });
+
+    let sql_struct_name = syn::Ident::new(
+        &format!["{}SQL", quote! {#name}],
+        proc_macro2::Span::call_site(),
+    );
     let generate = quote! {
         impl ToQuery<#name> for #name{
             const DEFAULT_TABLE_NAME: &str=#snake_name;
@@ -325,11 +330,38 @@ fn generate_queries(
                     format!["CREATE TABLE IF NOT EXISTS {} ({});",#snake_name, #create_statement]
                 }
             }
-            fn field_names()->&'static str{
+            fn col_names()->&'static str{
                 #insert_statement
             }
-            fn field_types()->&'static str{
+            fn col_types()->&'static str{
                 #types_ss
+            }
+            fn creation_statement()->&'static str{
+                #create_statement
+            }
+        }
+        impl ToQuery<#sql_struct_name> for #sql_struct_name{
+            const DEFAULT_TABLE_NAME: &str=#name::DEFAULT_TABLE_NAME;
+            fn load_query(where_statement: &str, different_table:Option<&str>) -> String{
+                #name::load_query(where_statement,different_table)
+            }
+            fn delete_query(where_statement: &str, different_table:Option<&str>) -> String{
+                #name::delete_query(where_statement,different_table)
+            }
+            fn save_query(different_table:Option<&str>) -> String{
+                #name::save_query(different_table)
+            }
+            fn create_table_query(different_table:Option<&str>) ->String{
+                #name::create_table_query(different_table)
+            }
+            fn col_names()->&'static str{
+                #name::col_names()
+            }
+            fn col_types()->&'static str{
+                #name::col_types()
+            }
+            fn creation_statement()->&'static str{
+                #name::creation_statement()
             }
         }
     };
@@ -603,7 +635,7 @@ fn generate_imps(
         proc_macro2::Span::call_site(),
     );
     let generate = quote! {
-        #[derive(sqlx::Type,sqlx::FromRow)]
+        #[derive(sqlx::Type,sqlx::FromRow,Clone,Debug)]
         pub struct #sql_struct_name{
             #(#struct_fields)*
         }
