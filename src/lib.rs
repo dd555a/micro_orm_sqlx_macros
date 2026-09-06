@@ -97,16 +97,16 @@ fn translate_types_pg(field_types: &Vec<syn::Type>) -> Vec<String> {
             "String" => "TEXT".to_string(),
             "&[u8]" => "BYTEA".to_string(),
             "Vec<u8>" => "BYTEA".to_string(),
-            "u8" => "NUMERIC(3, 0)".to_string(),
-            "u16" => "NUMERIC(5, 0)".to_string(),
-            "u32" => "NUMERIC(10, 0)".to_string(),
-            "u64" => "NUMERIC(20, 0)".to_string(),
-            "u128" => "NUMERIC(39, 0)".to_string(),
-            "PgU8" => "NUMERIC(3, 0)".to_string(),
-            "PgU16" => "NUMERIC(5, 0)".to_string(),
-            "PgU32" => "NUMERIC(10, 0)".to_string(),
-            "PgU64" => "NUMERIC(20, 0)".to_string(),
-            "PgU128" => "NUMERIC(39, 0)".to_string(),
+            "u8" => "NUMERIC(3,0)".to_string(),
+            "u16" => "NUMERIC(5,0)".to_string(),
+            "u32" => "NUMERIC(10,0)".to_string(),
+            "u64" => "NUMERIC(20,0)".to_string(),
+            "u128" => "NUMERIC(39,0)".to_string(),
+            "PgU8" => "NUMERIC(3,0)".to_string(),
+            "PgU16" => "NUMERIC(5,0)".to_string(),
+            "PgU32" => "NUMERIC(10,0)".to_string(),
+            "PgU64" => "NUMERIC(20,0)".to_string(),
+            "PgU128" => "NUMERIC(39,0)".to_string(),
             "Value" => "TEXT".to_string(),
             "()" => "VOID".to_string(),
             "Option<bool>" => "BOOL".to_string(),
@@ -120,11 +120,11 @@ fn translate_types_pg(field_types: &Vec<syn::Type>) -> Vec<String> {
             "Option<String>" => "TEXT".to_string(),
             "Option<&[u8]>" => "BYTEA".to_string(),
             "Option<Vec<u8>>" => "BYTEA".to_string(),
-            "Option<PgU8>" => "NUMERIC(3, 0)".to_string(),
-            "Option<PgU16>" => "NUMERIC(5, 0)".to_string(),
-            "Option<PgU32>" => "NUMERIC(10, 0)".to_string(),
-            "Option<PgU64>" => "NUMERIC(20, 0)".to_string(),
-            "Option<PgU128>" => "NUMERIC(39, 0)".to_string(),
+            "Option<PgU8>" => "NUMERIC(3,0)".to_string(),
+            "Option<PgU16>" => "NUMERIC(5,0)".to_string(),
+            "Option<PgU32>" => "NUMERIC(10,0)".to_string(),
+            "Option<PgU64>" => "NUMERIC(20,0)".to_string(),
+            "Option<PgU128>" => "NUMERIC(39,0)".to_string(),
             "Option<()>" => "VOID".to_string(),
             "Option<Value>" => "TEXT".to_string(),
             _ => "TEXT".to_string(), //json lol
@@ -268,6 +268,7 @@ fn generate_queries(
 
     let mut create_statement = String::default();
     let mut counter = 0;
+    let mut types_eta = String::default();
     let mut types_ss = String::default();
     field_names
         .iter()
@@ -276,13 +277,75 @@ fn generate_queries(
             if counter < field_names.len() - 1 {
                 create_statement.push_str(&format!["{} {},", name, stype]);
                 types_ss.push_str(&stype);
+                types_eta.push_str(&stype);
                 types_ss.push_str(",");
+                types_eta.push_str("@");
             } else {
                 create_statement.push_str(&format!["{} {}", name, stype]);
                 types_ss.push_str(&stype);
+                types_eta.push_str(&stype);
             };
             counter += 1;
         });
+    let mut push_bind_statement_no_id:Vec<proc_macro2::TokenStream>=vec![];
+    field_names.iter().enumerate().for_each(|(no,field_name)|{
+        if no!=0{
+            let field_id=syn::Ident::new(field_name,proc_macro2::Span::call_site());
+            if no<field_names.len()-1{
+                push_bind_statement_no_id.push(
+                    quote![.push_bind(&self.#field_id)]
+                );
+            }else{
+                push_bind_statement_no_id.push(
+                    quote![.push_bind(&self.#field_id);]
+                );
+            };
+        };
+    });
+
+    let mut do_update_statement=String::default();
+    field_names.iter().enumerate().for_each(|(no,field_name)|{
+        if no!=0{
+            if no<field_names.len()-1{
+                let field_update=format!["{field_name}=EXCLUDED.{field_name},"];
+                do_update_statement.push_str(
+                    &field_update
+                );
+            }else{
+                let field_update=format!["{field_name}=EXCLUDED.{field_name}"];
+                do_update_statement.push_str(
+                    &field_update
+                );
+            };
+        };
+    });
+
+    let mut push_bind_statement:Vec<proc_macro2::TokenStream>=vec![];
+    field_names.iter().enumerate().for_each(|(no,field_name)|{
+        let field_id=syn::Ident::new(field_name,proc_macro2::Span::call_site());
+        if no<field_names.len()-1{
+            push_bind_statement.push(
+                quote![.push_bind(&self.#field_id)]
+            );
+        }else{
+            push_bind_statement.push(
+                quote![.push_bind(&self.#field_id);]
+            );
+        };
+    });
+    let mut insert_statement_no_id = String::default();
+    let mut counter = 0;
+    field_names.iter().for_each(|name| {
+        if counter!=0{
+            if counter < field_names.len() - 1 {
+                insert_statement_no_id.push_str(&format!["{},", name]);
+            } else {
+                insert_statement_no_id.push_str(&format!["{}", name]);
+            };
+        };
+        counter += 1;
+    });
+    let first_field_name=field_names[0].to_string();
 
     let mut insert_statement = String::default();
     let mut counter = 0;
@@ -295,39 +358,47 @@ fn generate_queries(
         counter += 1;
     });
 
+    let sql_struct_name_string=&format!["{}_sql",snake_name];
     let sql_struct_name = syn::Ident::new(
         &format!["{}SQL", quote! {#name}],
         proc_macro2::Span::call_site(),
     );
     let generate = quote! {
         impl ToQuery<#name> for #name{
-            const DEFAULT_TABLE_NAME: &str=#snake_name;
+            const DEFAULT_TABLE_NAME: &str=#sql_struct_name_string;
             fn load_query(where_statement: &str, different_table:Option<&str>) -> String{
                 if let Some(dt)=different_table{
                     format!["SELECT {} FROM {} WHERE {};" ,#insert_statement, dt, where_statement]
                 }else{
-                    format!["SELECT {} FROM {} WHERE {};" ,#insert_statement, #snake_name, where_statement]
+                    format!["SELECT {} FROM {} WHERE {};" ,#insert_statement,#sql_struct_name_string, where_statement]
                 }
             }
             fn delete_query(where_statement: &str, different_table:Option<&str>) -> String{
                 if let Some(dt)=different_table{
                     format!["DELETE FROM {} WHERE {};" , dt, where_statement]
                 }else{
-                    format!["DELETE FROM {} WHERE {};" ,#snake_name, where_statement]
+                    format!["DELETE FROM {} WHERE {};" ,#sql_struct_name_string, where_statement]
                 }
             }
             fn save_query(different_table:Option<&str>) -> String{
                 if let Some(dt)=different_table{
-                    format!["INSERT OR UPDATE INTO {} ({});",dt,#insert_statement]
+                    format!["REPLACE INTO {} ({}) VALUES (",dt,#insert_statement]
                 }else{
-                    format!["INSERT OR UPDATE INTO {} ({});",#snake_name,#insert_statement]
+                    format!["REPLACE INTO {} ({}) VALUES (",#sql_struct_name_string, #insert_statement]
+                }
+            }
+            fn save_query_no_id(different_table:Option<&str>) -> String{
+                if let Some(dt)=different_table{
+                    format!["INSERT INTO {} ({}) VALUES (",dt,#insert_statement_no_id]
+                }else{
+                    format!["INSERT INTO {} ({}) VALUES (",#sql_struct_name_string, #insert_statement_no_id]
                 }
             }
             fn create_table_query(different_table:Option<&str>) ->String{
                 if let Some(dt)=different_table{
                     format!["CREATE TABLE IF NOT EXISTS {} ({});",dt, #create_statement]
                 }else{
-                    format!["CREATE TABLE IF NOT EXISTS {} ({});",#snake_name, #create_statement]
+                    format!["CREATE TABLE IF NOT EXISTS {} ({});",#sql_struct_name_string, #create_statement]
                 }
             }
             fn col_names()->&'static str{
@@ -335,6 +406,9 @@ fn generate_queries(
             }
             fn col_types()->&'static str{
                 #types_ss
+            }
+            fn col_types_eta()->&'static str{
+                #types_eta
             }
             fn creation_statement()->&'static str{
                 #create_statement
@@ -351,6 +425,9 @@ fn generate_queries(
             fn save_query(different_table:Option<&str>) -> String{
                 #name::save_query(different_table)
             }
+            fn save_query_no_id(different_table:Option<&str>) -> String{
+                #name::save_query_no_id(different_table)
+            }
             fn create_table_query(different_table:Option<&str>) ->String{
                 #name::create_table_query(different_table)
             }
@@ -360,8 +437,39 @@ fn generate_queries(
             fn col_types()->&'static str{
                 #name::col_types()
             }
+            fn col_types_eta()->&'static str{
+                #name::col_types_eta()
+            }
             fn creation_statement()->&'static str{
                 #name::creation_statement()
+            }
+        }
+        impl ToSQL<#sql_struct_name> for #sql_struct_name{
+            async fn sqlx_insert_pg(&self,different_table:Option<&str>,pool:&Pool<Postgres>,skip_id:bool)->Result<()>{
+                if skip_id{
+                    let q = #name::save_query_no_id(different_table);
+                    let mut query_builder = sqlx::QueryBuilder::new(&q);
+                    let mut separated=query_builder.separated(", ");
+                    separated #(#push_bind_statement_no_id)*
+                    separated.push_unseparated(")");
+                    separated.push_unseparated(format!["ON CONFLICT ({})",#first_field_name]);
+                    separated.push_unseparated("DO UPDATE SET");
+                    separated.push_unseparated(#do_update_statement);
+                    separated.push_unseparated(";");
+                    let mut query = query_builder.build();
+                    tracing::debug!["sqlx_do_update statement:{}",query.sql()];
+                    query.execute(pool).await?;
+                }else{
+                    let q = #name::save_query(different_table);
+                    let mut query_builder = sqlx::QueryBuilder::new(&q);
+                    let mut separated=query_builder.separated(", ");
+                    separated #(#push_bind_statement)*
+                    separated.push_unseparated("); ");
+                    let mut query = query_builder.build();
+                    //tracing::debug!["sqlx_insert_pg: {}",query.sql()];
+                    query.execute(pool).await?;
+                };
+                Ok(())
             }
         }
     };
@@ -442,72 +550,72 @@ fn std_sft_pg(
     match field_type_str {
         "Option<u8>" => {
             struct_to_derivation.push(
-                quote! {#field_n:if let Some(inp)=input.#field_n{Some(PgU8::from(inp))}else{None},},
+                quote! {#field_n:if let Some(inp)=self.#field_n{Some(PgU8::from(inp))}else{None},},
             );
             struct_from_derivation.push(
-                quote! {#field_n:if let Some(inp)=input.#field_n{Some(inp.to_uint())}else{None},},
+                quote! {#field_n:if let Some(inp)=self.#field_n{Some(inp.to_uint())}else{None},},
             );
         }
         "Option<u16>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(PgU16::from(inp))}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(PgU16::from(inp))}else{None},});
             struct_from_derivation.push(
-                quote! {#field_n:if let Some(inp)=input.#field_n{Some(inp.to_uint())}else{None},},
+                quote! {#field_n:if let Some(inp)=self.#field_n{Some(inp.to_uint())}else{None},},
             );
         }
         "Option<u32>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(PgU32::from(inp))}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(PgU32::from(inp))}else{None},});
             struct_from_derivation.push(
-                quote! {#field_n:if let Some(inp)=input.#field_n{Some(inp.to_uint())}else{None},},
+                quote! {#field_n:if let Some(inp)=self.#field_n{Some(inp.to_uint())}else{None},},
             );
         }
         "Option<u64>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(PgU64::from(inp))}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(PgU64::from(inp))}else{None},});
             struct_from_derivation.push(
-                quote! {#field_n:if let Some(inp)=input.#field_n{Some(inp.to_uint())}else{None},},
+                quote! {#field_n:if let Some(inp)=self.#field_n{Some(inp.to_uint())}else{None},},
             );
         }
         "Option<u128>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(PgU128::from(inp))}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(PgU128::from(inp))}else{None},});
             struct_from_derivation.push(
-                quote! {#field_n:if let Some(inp)=input.#field_n{Some(inp.to_uint())}else{None},},
+                quote! {#field_n:if let Some(inp)=self.#field_n{Some(inp.to_uint())}else{None},},
             );
         }
         "u8" => {
-            struct_to_derivation.push(quote! {#field_n:PgU8::from(input.#field_n),});
-            struct_from_derivation.push(quote! {#field_n:input.#field_n.to_uint(),});
+            struct_to_derivation.push(quote! {#field_n:PgU8::from(self.#field_n),});
+            struct_from_derivation.push(quote! {#field_n:self.#field_n.to_uint(),});
         }
         "u16" => {
-            struct_to_derivation.push(quote! {#field_n:PgU16::from(input.#field_n),});
-            struct_from_derivation.push(quote! {#field_n:input.#field_n.to_uint(),});
+            struct_to_derivation.push(quote! {#field_n:PgU16::from(self.#field_n),});
+            struct_from_derivation.push(quote! {#field_n:self.#field_n.to_uint(),});
         }
         "u32" => {
-            struct_to_derivation.push(quote! {#field_n:PgU32::from(input.#field_n),});
-            struct_from_derivation.push(quote! {#field_n:input.#field_n.to_uint(),});
+            struct_to_derivation.push(quote! {#field_n:PgU32::from(self.#field_n),});
+            struct_from_derivation.push(quote! {#field_n:self.#field_n.to_uint(),});
         }
         "u64" => {
-            struct_to_derivation.push(quote! {#field_n:PgU64::from(input.#field_n),});
-            struct_from_derivation.push(quote! {#field_n:input.#field_n.to_uint(),});
+            struct_to_derivation.push(quote! {#field_n:PgU64::from(self.#field_n),});
+            struct_from_derivation.push(quote! {#field_n:self.#field_n.to_uint(),});
         }
         "u128" => {
-            struct_to_derivation.push(quote! {#field_n:PgU128::from(input.#field_n),});
-            struct_from_derivation.push(quote! {#field_n:input.#field_n.to_uint(),});
+            struct_to_derivation.push(quote! {#field_n:PgU128::from(self.#field_n),});
+            struct_from_derivation.push(quote! {#field_n:self.#field_n.to_uint(),});
         }
         "Value" => {
-            struct_to_derivation.push(quote! {#field_n:serde_json::to_value(input.#field_n)?,});
-            struct_from_derivation.push(quote! {#field_n:serde_json::from_value(input.#field_n)?,});
+            struct_to_derivation.push(quote! {#field_n:serde_json::to_value(self.#field_n).context(format!["field_name:{}",#field_n])?,});
+            struct_from_derivation.push(quote! {#field_n:serde_json::from_value(self.#field_n).context(format!["field_name:{}",#field_n])?,});
         }
         "Opion<Value>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::to_value(inp)?)}else{None},});
-            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::from_value(inp)?)}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(serde_json::to_value(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
+            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(serde_json::from_value(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
         }
         _ => {
             if field_type_str.contains("Option") {
-                struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::to_value(inp)?)}else{None},});
-                struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::from_value(inp)?)}else{None},});
+                struct_to_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(serde_json::to_value(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
+                struct_from_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(serde_json::from_value(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
             } else {
-                struct_to_derivation.push(quote! {#field_n:serde_json::to_value(input.#field_n)?,});
+                struct_to_derivation.push(quote! {#field_n:serde_json::to_value(self.#field_n).context(format!["field_name:{}",#field_n])?,});
                 struct_from_derivation
-                    .push(quote! {#field_n:serde_json::from_value(input.#field_n)?,});
+                    .push(quote! {#field_n:serde_json::from_value(self.#field_n).context(format!["field_name:{}",#field_n])?,});
             }
         }
     };
@@ -520,53 +628,53 @@ fn std_sft_sqlite(
 ) {
     match field_type_str {
         "Option<u8>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(i8::try_from(inp)?)}else{None},});
-            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(u8::try_from(inp)?)}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(i8::try_from(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
+            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(u8::try_from(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
         }
         "Option<u16>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(i16::try_from(inp)?)}else{None},});
-            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(u16::try_from(inp)?)}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(i16::try_from(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
+            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(u16::try_from(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
         }
         "Option<u32>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(i32::try_from(inp)?)}else{None},});
-            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(u32::try_from(inp)?)}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(i32::try_from(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
+            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(u32::try_from(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
         }
         "Option<u64>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(i64::try_from(inp)?)}else{None},});
-            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(u64::try_from(inp)?)}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(i64::try_from(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
+            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(u64::try_from(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
         }
         "u8" => {
-            struct_to_derivation.push(quote! {#field_n:i8::try_from(input.#field_n)?,});
-            struct_from_derivation.push(quote! {#field_n:u8::try_from(input.#field_n)?,});
+            struct_to_derivation.push(quote! {#field_n:i8::try_from(input.#field_n).context(format!["field_name:{}",#field_n])?,});
+            struct_from_derivation.push(quote! {#field_n:u8::try_from(input.#field_n).context(format!["field_name:{}",#field_n])?,});
         }
         "u16" => {
-            struct_to_derivation.push(quote! {#field_n:i16::try_from(input.#field_n)?,});
-            struct_from_derivation.push(quote! {#field_n:u16::try_from(input.#field_n)?,});
+            struct_to_derivation.push(quote! {#field_n:i16::try_from(input.#field_n).context(format!["field_name:{}",#field_n])?,});
+            struct_from_derivation.push(quote! {#field_n:u16::try_from(input.#field_n).context(format!["field_name:{}",#field_n])?,});
         }
         "u32" => {
-            struct_to_derivation.push(quote! {#field_n:i32::try_from(input.#field_n)?,});
-            struct_from_derivation.push(quote! {#field_n:u32::try_from(input.#field_n)?,});
+            struct_to_derivation.push(quote! {#field_n:i32::try_from(input.#field_n).context(format!["field_name:{}",#field_n])?,});
+            struct_from_derivation.push(quote! {#field_n:u32::try_from(input.#field_n).context(format!["field_name:{}",#field_n])?,});
         }
         "u64" => {
-            struct_to_derivation.push(quote! {#field_n:i64::try_from(input.#field_n)?,});
-            struct_from_derivation.push(quote! {#field_n:u64::try_from(input.#field_n)?,});
+            struct_to_derivation.push(quote! {#field_n:i64::try_from(input.#field_n).context(format!["field_name:{}",#field_n])?,});
+            struct_from_derivation.push(quote! {#field_n:u64::try_from(input.#field_n).context(format!["field_name:{}",#field_n])?,});
         }
         "Value" => {
-            struct_to_derivation.push(quote! {#field_n:serde_json::to_value(input.#field_n)?,});
-            struct_from_derivation.push(quote! {#field_n:serde_json::from_value(input.#field_n)?,});
+            struct_to_derivation.push(quote! {#field_n:serde_json::to_value(input.#field_n).context(format!["field_name:{}",#field_n])?,});
+            struct_from_derivation.push(quote! {#field_n:serde_json::from_value(input.#field_n).context(format!["field_name:{}",#field_n])?,});
         }
         "Opion<Value>" => {
-            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::to_value(inp)?)}else{None},});
-            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::from_value(inp)?)}else{None},});
+            struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::to_value(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
+            struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::from_value(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
         }
         _ => {
             if field_type_str.contains("Option") {
-                struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::to_value(inp)?)}else{None},});
-                struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::from_value(inp)?)}else{None},});
+                struct_to_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::to_value(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
+                struct_from_derivation.push(quote!{#field_n:if let Some(inp)=input.#field_n{Some(serde_json::from_value(inp).context(format!["field_name:{}",#field_n])?)}else{None},});
             } else {
-                struct_to_derivation.push(quote! {#field_n:serde_json::to_value(input.#field_n)?,});
+                struct_to_derivation.push(quote! {#field_n:serde_json::to_value(input.#field_n).context(format!["field_name:{}",#field_n])?,});
                 struct_from_derivation
-                    .push(quote! {#field_n:serde_json::from_value(input.#field_n)?,});
+                    .push(quote! {#field_n:serde_json::from_value(input.#field_n).context(format!["field_name:{}",#field_n])?,});
             }
         }
     };
@@ -640,14 +748,16 @@ fn generate_imps(
             #(#struct_fields)*
         }
         impl #name{
-            pub fn from_sql(input:#sql_struct_name) -> Result<#name>{
-                Ok(#name{
-                    #(#struct_from_derivation)*
-                })
-            }
-            pub fn to_sql(input:#name) -> Result<#sql_struct_name>{
+            pub fn to_sql(self:#name) -> Result<#sql_struct_name>{
                 Ok(#sql_struct_name{
                     #(#struct_to_derivation)*
+                })
+            }
+        }
+        impl #sql_struct_name{
+            pub fn from_sql(self:#sql_struct_name) -> Result<#name>{
+                Ok(#name{
+                    #(#struct_from_derivation)*
                 })
             }
         }
