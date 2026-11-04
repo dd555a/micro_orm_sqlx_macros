@@ -151,6 +151,8 @@ fn translate_types_sqlite(field_types: &Vec<syn::Type>) -> Vec<&'static str> {
     for t in field_types.iter() {
         let type_string = format!["{}", quote! {#t}];
         let ts = match type_string.trim().replace(" ", "").as_str() {
+            "Uuid" => "TEXT",
+            "Option<Uuid>" => "TEXT",
             "bool" => "BOOLEAN",
             "i8" => "INTEGER",
             "i16" => "INTEGER",
@@ -240,6 +242,8 @@ fn get_valid_pg_types() -> Vec<&'static str> {
 }
 fn get_valid_sqlite_types() -> Vec<&'static str> {
     vec![
+        "Uuid",
+        "Option<Uuid>",
         "bool",
         "i8",
         "i16",
@@ -1110,6 +1114,15 @@ fn std_sft_sqlite(
         "Option<u64>" => {
             struct_to_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(i64::try_from(inp).context(format!["failed to serialize field:{}",#field_n_str])?)}else{None},});
             struct_from_derivation.push(quote!{#field_n:if let Some(inp)=self.#field_n{Some(u64::try_from(inp).context(format!["failed to deserialize field:{}",#field_n_str])?)}else{None},});
+        }
+        "Option<Uuid>" => {
+            struct_to_derivation
+                .push(quote! {#field_n:self.#field_n.map(|x| format![x]),});
+            struct_from_derivation.push(quote! {#field_n:self.#field_n.map(|x| Uuid::try_from(x)),});
+        }
+        "Uuid" => {
+            struct_to_derivation.push(quote! {#field_n:format![self.#field_n]});
+            struct_from_derivation.push(quote! {#field_n:Uuid::try_from(self.#field_n).context(format!["failed to deserialize field:{}",#field_n_str])?,});
         }
         "u8" => {
             struct_to_derivation.push(quote! {#field_n:i8::try_from(self.#field_n).context(format!["failed to serialize field:{}",#field_n_str])?,});
