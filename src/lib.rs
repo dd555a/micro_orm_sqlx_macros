@@ -242,8 +242,8 @@ fn get_valid_pg_types() -> Vec<&'static str> {
 }
 fn get_valid_sqlite_types() -> Vec<&'static str> {
     vec![
-        "Uuid",
-        "Option<Uuid>",
+        //"Uuid",
+        //"Option<Uuid>",
         "bool",
         "i8",
         "i16",
@@ -436,11 +436,18 @@ fn generate_queries(
                     format!["INSERT INTO {} ({}) VALUES (",#sql_struct_name_string, #insert_statement]
                 }
             }
+            fn save_query_sqlite(different_table:Option<&str>) -> String{
+                if let Some(dt)=different_table{
+                    format!["INSERT OR REPLACE INTO {} ({}) VALUES (",dt,#insert_statement]
+                }else{
+                    format!["INSERT OR REPLACE INTO {} ({}) VALUES (",#sql_struct_name_string, #insert_statement]
+                }
+            }
             fn save_sqlite(different_table:Option<&str>) -> String{
                 if let Some(dt)=different_table{
-                    format!["INSERT OR REPLACE {} ({}) VALUES (",dt,#insert_statement]
+                    format!["INSERT OR REPLACE INTO {} ({}) ",dt,#insert_statement]
                 }else{
-                    format!["INSERT OR REPLACE {} ({}) VALUES (",#sql_struct_name_string, #insert_statement]
+                    format!["INSERT OR REPLACE INTO {} ({}) ",#sql_struct_name_string, #insert_statement]
                 }
             }
             fn save_query_no_id(different_table:Option<&str>) -> String{
@@ -482,6 +489,9 @@ fn generate_queries(
                 #name::delete_query(where_statement,different_table)
             }
             fn save_sqlite(different_table:Option<&str>) -> String{
+                #name::save_sqlite(different_table)
+            }
+            fn save_query_sqlite(different_table:Option<&str>) -> String{
                 #name::save_sqlite(different_table)
             }
             fn save_query(different_table:Option<&str>) -> String{
@@ -616,7 +626,7 @@ fn generate_queries(
                         separated.push_unseparated(";");
                     };
                     let mut query = query_builder.build();
-                    tracing::debug!["batch_insert_pg: {}",query.sql()];
+                    tracing::debug!["batch_insert_pg: {}, chunk_size: {}",query.sql(),chunk_size];
                     query.execute(pool).await?;
                 };
                 Ok(())
@@ -691,7 +701,7 @@ fn generate_queries(
                     tracing::debug!["sqlx_sqlite statement no_id:{}",query.sql()];
                     query.execute(pool).await?;
                 }else{
-                    let q = #name::save_sqlite(different_table);
+                    let q = #name::save_query_sqlite(different_table);
                     let mut query_builder = sqlx::QueryBuilder::new(&q);
                     let mut separated=query_builder.separated(", ");
                     separated #(#push_bind_statement)*
@@ -722,8 +732,10 @@ fn generate_queries(
             }
             * */
             async fn batch_insert_sqlite(input:Vec<#name>,different_table:Option<&str>,pool:&sqlx::Pool<sqlx::Sqlite>,skip_id:bool)->anyhow::Result<()>{
-                let chunk_size=PG_BIND_LIMIT / #no_params;
-                let q = #name::save_query(different_table);
+                let np=#no_params;
+                let sqlite_limit=PG_BIND_LIMIT/2;
+                let chunk_size=sqlite_limit/ np;
+                let q = #name::save_sqlite(different_table);
                 let chunked_input:Vec<Vec<#name>>= input.into_iter().chunks(chunk_size).into_iter().map(|c| c.collect()).collect();
                 for chunk in chunked_input.into_iter(){
                     let mut query_builder = sqlx::QueryBuilder::new(&q);
@@ -735,13 +747,14 @@ fn generate_queries(
                     let mut separated=query_builder.separated(", ");
                     separated.push_unseparated(";");
                     let mut query = query_builder.build();
-                    tracing::debug!["batch_insert_sqlite: {}",query.sql()];
+                    tracing::debug!["sqlite_limit: {sqlite_limit} batch_insert_sqlite: {} chunk_size: {chunk_size} pg_bind_limit:{} no_params:{np}",query.sql(),PG_BIND_LIMIT];
                     query.execute(pool).await?;
                 };
                 Ok(())
             }
             async fn load_one_sqlite(where_statement:&str,different_table: Option<&str>,pool:&sqlx::Pool<sqlx::Sqlite>)->anyhow::Result<#name>{
                 let q = #name::load_query(where_statement, different_table);
+                tracing::debug!["load_one_sqlite query: {q}"];
                 let t:#sql_struct_name = sqlx::query_as(&q).fetch_one(pool).await?;
                 Ok(t.from_sql()?)
             }
@@ -821,6 +834,7 @@ fn transitional_pg(transitional_struct_types: &mut Vec<&'static str>, ts: &str) 
 }
 fn transitional_sqlite(transitional_struct_types: &mut Vec<&'static str>, ts: &str) {
     match ts {
+        "Uuid" => transitional_struct_types.push("String"), // sqlx 0.8.6 doesn't have sqlite
         "u8" => transitional_struct_types.push("i8"), // sqlx 0.8.6 doesn't have sqlite
         // uints...
         "u16" => transitional_struct_types.push("i16"),
@@ -830,6 +844,7 @@ fn transitional_sqlite(transitional_struct_types: &mut Vec<&'static str>, ts: &s
         "Option<u16>" => transitional_struct_types.push("Option<i16>"),
         "Option<u32>" => transitional_struct_types.push("Option<i32>"),
         "Option<u64>" => transitional_struct_types.push("Option<i64>"),
+        "Option<Uuid>" => transitional_struct_types.push("Option<String>"),
         _ => {
             if ts.contains("Option") {
                 transitional_struct_types.push("Option<serde_json::Value>");
@@ -1117,12 +1132,12 @@ fn std_sft_sqlite(
         }
         "Option<Uuid>" => {
             struct_to_derivation
-                .push(quote! {#field_n:self.#field_n.map(|x| format![x]),});
-            struct_from_derivation.push(quote! {#field_n:self.#field_n.map(|x| Uuid::try_from(x)),});
+                .push(quote! {#field_n:self.#field_n.map(|x| x.hyphenated().to_string()),});
+            struct_from_derivation.push(quote! {#field_n:self.#field_n.map(|x| Uuid::parse_str(x.as_str())),});
         }
         "Uuid" => {
-            struct_to_derivation.push(quote! {#field_n:format![self.#field_n]});
-            struct_from_derivation.push(quote! {#field_n:Uuid::try_from(self.#field_n).context(format!["failed to deserialize field:{}",#field_n_str])?,});
+            struct_to_derivation.push(quote! {#field_n:self.#field_n.hyphenated().to_string(),});
+            struct_from_derivation.push(quote! {#field_n:Uuid::parse_str(&self.#field_n).context(format!["failed to deserialize field:{}",#field_n_str])?,});
         }
         "u8" => {
             struct_to_derivation.push(quote! {#field_n:i8::try_from(self.#field_n).context(format!["failed to serialize field:{}",#field_n_str])?,});
