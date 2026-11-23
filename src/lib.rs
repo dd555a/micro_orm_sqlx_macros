@@ -835,7 +835,7 @@ fn transitional_pg(transitional_struct_types: &mut Vec<&'static str>, ts: &str) 
 fn transitional_sqlite(transitional_struct_types: &mut Vec<&'static str>, ts: &str) {
     match ts {
         "Uuid" => transitional_struct_types.push("String"), // sqlx 0.8.6 doesn't have sqlite
-        "u8" => transitional_struct_types.push("i8"), // sqlx 0.8.6 doesn't have sqlite
+        "u8" => transitional_struct_types.push("i8"),       // sqlx 0.8.6 doesn't have sqlite
         // uints...
         "u16" => transitional_struct_types.push("i16"),
         "u32" => transitional_struct_types.push("i32"),
@@ -1133,7 +1133,8 @@ fn std_sft_sqlite(
         "Option<Uuid>" => {
             struct_to_derivation
                 .push(quote! {#field_n:self.#field_n.map(|x| x.hyphenated().to_string()),});
-            struct_from_derivation.push(quote! {#field_n:self.#field_n.map(|x| Uuid::parse_str(x.as_str())),});
+            struct_from_derivation
+                .push(quote! {#field_n:self.#field_n.map(|x| Uuid::parse_str(x.as_str())),});
         }
         "Uuid" => {
             struct_to_derivation.push(quote! {#field_n:self.#field_n.hyphenated().to_string(),});
